@@ -1,0 +1,23 @@
+{
+  "name": "infra-demo",
+  "private": true,
+  "scripts": {
+    "dev": "sst dev",
+    "deploy:dev": "sst deploy --stage dev",
+    "deploy:staging": "sst deploy --stage staging",
+    "deploy:prod": "sst deploy --stage prod",
+    "migrate:dev": "sst shell --stage dev -- tsx db/migrate.ts",
+    "migrate:staging": "sst shell --stage staging -- tsx db/migrate.ts",
+    "migrate:prod": "sst shell --stage prod -- tsx db/migrate.ts"
+  },
+  "dependencies": {
+    "@aws-sdk/client-rds-data": "^3.600.0",
+    "sst": "^3.0.0"
+  },
+  "devDependencies": {
+    "@types/aws-lambda": "^8.10.140",
+    "@types/node": "^20.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.5.0"
+  }
+}

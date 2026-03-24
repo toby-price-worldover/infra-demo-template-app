@@ -1,0 +1,84 @@
+name: Deploy
+
+on:
+  push:
+    branches:
+      - main      # → prod
+      - staging   # → staging
+  # Dev deploys are manual to avoid paying for an always-on Aurora cluster
+  # you didn't intend to keep. Trigger via Actions tab > "Run workflow".
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "Stage to deploy"
+        required: true
+        default: "dev"
+        type: choice
+        options: [dev, staging, prod]
+
+# OIDC — lets the job request a short-lived AWS token instead of using
+# long-lived access keys stored as secrets.
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy (${{ github.ref_name }})
+    runs-on: ubuntu-latest
+    # Aurora Serverless v2 cluster creation takes 5–15 min on first deploy.
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          # Hash both lock files so a change in either busts the cache.
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+
+      - name: Install root deps
+        run: npm ci
+
+      - name: Install web deps
+        run: npm ci
+        working-directory: web
+
+      # SST v3 downloads Pulumi engine binaries (~100 MB) on first run.
+      # Caching ~/.sst saves ~1–2 min on subsequent runs.
+      - name: Cache SST platform binaries
+        uses: actions/cache@v4
+        with:
+          path: ~/.sst
+          key: sst-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: sst-${{ runner.os }}-
+
+      # Assume the IAM role via OIDC — no AWS_ACCESS_KEY_ID needed.
+      # Set up in your AWS account: see README § CI/CD setup.
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gha-${{ github.ref_name }}-${{ github.run_id }}
+
+      - name: Determine stage
+        id: stage
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "stage=${{ inputs.stage }}" >> "$GITHUB_OUTPUT"
+          else
+            case "${{ github.ref_name }}" in
+              main)    echo "stage=prod"    >> "$GITHUB_OUTPUT" ;;
+              staging) echo "stage=staging" >> "$GITHUB_OUTPUT" ;;
+            esac
+          fi
+
+      - name: Deploy
+        run: npx sst deploy --stage ${{ steps.stage.outputs.stage }}
+        env:
+          # Suppresses SST interactive prompts (bootstrap confirmation, etc.)
+          CI: "true"
